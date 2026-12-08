@@ -1,0 +1,1328 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Stage Panel Timer — Live Remote Sync</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      color-scheme: dark;
+    }
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+    html, body {
+      margin: 0;
+      padding: 0;
+      background-color: #050507;
+      color: #ffffff;
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      overflow-x: hidden;
+    }
+    .tabular-nums {
+      font-variant-numeric: tabular-nums;
+      font-feature-settings: "tnum" 1;
+    }
+    /* Giant bold stage timer typography */
+    .stage-digits {
+      font-size: clamp(4.75rem, 23vw, 24rem);
+      line-height: 0.94;
+      font-weight: 900;
+      letter-spacing: -0.04em;
+      user-select: none;
+      transition: color 0.35s ease, text-shadow 0.35s ease;
+    }
+    .stage-digits.has-hours {
+      font-size: clamp(3.5rem, 16.5vw, 18rem);
+    }
+    .timer-normal {
+      color: #ffffff;
+      text-shadow: 0 0 40px rgba(255, 255, 255, 0.08);
+    }
+    .timer-warning {
+      color: #fbbf24;
+      text-shadow: 0 0 45px rgba(251, 191, 36, 0.22);
+    }
+    .timer-critical {
+      color: #ef4444;
+      text-shadow: 0 0 55px rgba(239, 68, 68, 0.35);
+      animation: subtlePulse 1.1s ease-in-out infinite;
+    }
+    .timer-overtime {
+      color: #ff2e4c;
+      text-shadow: 0 0 65px rgba(255, 46, 76, 0.45);
+      animation: urgentBlink 1s steps(2, start) infinite;
+    }
+    @keyframes subtlePulse {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.88; transform: scale(1.008); }
+    }
+    @keyframes urgentBlink {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.62; }
+    }
+    /* Ultra-discreet bottom stage toolbar */
+    .stage-toolbar {
+      opacity: 0.24;
+      transition: opacity 0.35s ease, transform 0.35s ease;
+    }
+    .stage-toolbar:hover,
+    .stage-toolbar:focus-within {
+      opacity: 0.96;
+    }
+    .stage-toolbar.idle-hidden {
+      opacity: 0.06;
+    }
+    .stage-toolbar.idle-hidden:hover {
+      opacity: 0.96;
+    }
+    /* Subtle scrollbar for remote view */
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: #0b0b10;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #272734;
+      border-radius: 9999px;
+    }
+    /* QR SVG sizing */
+    #qrContainer svg {
+      width: 156px;
+      height: 156px;
+      display: block;
+      border-radius: 8px;
+    }
+  </style>
+</head>
+<body class="min-h-screen bg-[#050507] text-white antialiased selection:bg-indigo-500/30">
+
+  <!-- Top Progress Bar (Stage View) -->
+  <div id="topProgressWrap" class="fixed top-0 left-0 right-0 h-1 bg-white/5 z-30 pointer-events-none">
+    <div id="topProgressBar" class="h-full bg-white transition-all duration-300" style="width: 100%;"></div>
+  </div>
+
+  <!-- ========================================================= -->
+  <!-- STAGE DISPLAY VIEW (In front of the panel)                -->
+  <!-- ========================================================= -->
+  <main id="stageView" class="relative min-h-screen w-full flex flex-col items-center justify-center px-4 py-10 select-none">
+
+    <!-- GIANT BOLD TIMER -->
+    <div class="w-full flex flex-col items-center justify-center">
+      <div id="stageTimerDisplay" class="stage-digits tabular-nums timer-normal text-center">
+        45:00
+      </div>
+
+      <!-- Subtle Status Pill (Only visible when Paused or Overtime) -->
+      <div id="stageStateBadge" class="mt-3 sm:mt-5 hidden items-center gap-2 px-3 py-1 rounded-full bg-white/5 border border-white/10 text-[11px] sm:text-xs font-semibold uppercase tracking-[0.22em] text-zinc-400">
+        <span id="stageStateDot" class="w-2 h-2 rounded-full bg-amber-400"></span>
+        <span id="stageStateText">PAUSED</span>
+      </div>
+
+      <!-- Backstage Cue Banner (Only shown when operator sends a cue) -->
+      <div id="stageCueBanner" class="hidden mt-6 sm:mt-8 max-w-3xl mx-auto px-5 py-2.5 rounded-xl bg-amber-500/15 border border-amber-400/35 text-amber-200 text-lg sm:text-2xl md:text-3xl font-bold tracking-wide text-center shadow-lg">
+      </div>
+    </div>
+
+    <!-- VERY SMALL, DISCREET BOTTOM CONTROLS -->
+    <footer id="stageToolbar" class="stage-toolbar fixed bottom-3 left-3 right-3 z-20 flex flex-wrap items-center justify-between gap-2 pointer-events-auto">
+      <!-- Left: Micro Status Indicators -->
+      <div class="flex items-center gap-1.5 text-[10px] text-zinc-400 bg-zinc-950/80 border border-white/10 rounded-full px-2.5 py-1 backdrop-blur">
+        <button id="btnWakeLock" type="button" title="Toggle Keep-Awake (Screen Wake Lock)" class="flex items-center gap-1 hover:text-white transition-colors">
+          <span id="wakeDot" class="w-1.5 h-1.5 rounded-full bg-zinc-500"></span>
+          <span id="wakeLabel">Wake</span>
+        </button>
+        <span class="text-zinc-700">|</span>
+        <button id="btnOpenPairModal" type="button" title="Remote Sync Pairing & QR Code" class="flex items-center gap-1 hover:text-white transition-colors">
+          <span id="syncDot" class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
+          <span id="syncRoomChip" class="font-mono tracking-wider">ROOM</span>
+        </button>
+      </div>
+
+      <!-- Right: Micro Timer & Mode Controls -->
+      <div class="flex items-center gap-1 text-[10px] text-zinc-300 bg-zinc-950/80 border border-white/10 rounded-full px-2 py-1 backdrop-blur">
+        <button id="btnStagePlayPause" type="button" title="Start / Pause (Space)" class="px-2 py-0.5 rounded-full hover:bg-white/15 hover:text-white transition-colors font-medium">
+          Start
+        </button>
+        <button id="btnStageReset" type="button" title="Reset Timer (R)" class="px-2 py-0.5 rounded-full hover:bg-white/15 hover:text-white transition-colors">
+          Reset
+        </button>
+        <button id="btnStageNextPanel" type="button" title="Load Next Panel" class="px-2 py-0.5 rounded-full hover:bg-white/15 hover:text-white transition-colors">
+          Next
+        </button>
+        <span class="text-zinc-700">|</span>
+        <button id="btnStageFullscreen" type="button" title="Fullscreen (F)" class="px-2 py-0.5 rounded-full hover:bg-white/15 hover:text-white transition-colors">
+          Full
+        </button>
+        <button id="btnSwitchToRemote" type="button" title="Switch to Remote Controller View" class="px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 hover:bg-indigo-500/35 hover:text-white transition-colors font-medium">
+          Remote
+        </button>
+      </div>
+    </footer>
+  </main>
+
+  <!-- ========================================================= -->
+  <!-- REMOTE CONTROLLER VIEW (Phone / Second Laptop Backstage)  -->
+  <!-- ========================================================= -->
+  <section id="remoteView" class="hidden min-h-screen w-full bg-[#09090d] text-zinc-100 pb-12">
+    <!-- Top Compact Header -->
+    <header class="sticky top-0 z-20 bg-[#09090d]/95 backdrop-blur border-b border-white/10 px-4 py-3">
+      <div class="max-w-3xl mx-auto flex items-center justify-between gap-2">
+        <div class="flex items-center gap-2.5 min-w-0">
+          <div class="w-2.5 h-2.5 rounded-full bg-emerald-400 shrink-0" id="remoteSyncDot"></div>
+          <div class="truncate">
+            <h1 class="text-sm font-bold tracking-tight text-white leading-tight">Panel Timer Remote</h1>
+            <p id="remoteSyncStatus" class="text-[11px] text-zinc-400 truncate">Synced • Room —</p>
+          </div>
+        </div>
+        <div class="flex items-center gap-1.5 shrink-0">
+          <button id="btnRemotePair" type="button" class="text-xs px-2.5 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 border border-white/10 transition-colors">
+            Room / QR
+          </button>
+          <button id="btnSwitchToStage" type="button" class="text-xs px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-medium transition-colors">
+            Stage View
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <div class="max-w-3xl mx-auto px-4 pt-5 space-y-5">
+
+      <!-- Live Mirror Card -->
+      <div class="rounded-2xl bg-zinc-900/90 border border-white/10 p-5 text-center shadow-xl">
+        <div class="flex items-center justify-between text-xs text-zinc-400 mb-2">
+          <span id="remoteActivePanelLabel" class="font-semibold uppercase tracking-wider text-zinc-300 truncate">Session 1</span>
+          <span id="remoteStatusPill" class="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-zinc-800 text-zinc-300">STOPPED</span>
+        </div>
+
+        <div id="remoteTimerMirror" class="text-6xl sm:text-7xl font-black tabular-nums tracking-tight text-white my-2">
+          45:00
+        </div>
+
+        <!-- Primary Action Buttons -->
+        <div class="grid grid-cols-3 gap-2.5 mt-4">
+          <button id="btnRemoteStartPause" type="button" class="col-span-2 py-3.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:scale-[0.99] text-white font-bold text-base shadow-lg transition-all">
+            Start Timer
+          </button>
+          <button id="btnRemoteReset" type="button" class="py-3.5 px-4 rounded-xl bg-zinc-800 hover:bg-zinc-700 active:scale-[0.99] text-zinc-100 font-semibold text-sm border border-white/10 transition-all">
+            Reset
+          </button>
+        </div>
+
+        <!-- Live Time Nudge Buttons (adjust without stopping) -->
+        <div class="grid grid-cols-4 gap-2 mt-3">
+          <button type="button" data-nudge="-300" class="nudge-btn py-2 rounded-lg bg-zinc-800/80 hover:bg-zinc-700 text-xs font-semibold text-zinc-300 border border-white/5">-5 min</button>
+          <button type="button" data-nudge="-60" class="nudge-btn py-2 rounded-lg bg-zinc-800/80 hover:bg-zinc-700 text-xs font-semibold text-zinc-300 border border-white/5">-1 min</button>
+          <button type="button" data-nudge="60" class="nudge-btn py-2 rounded-lg bg-zinc-800/80 hover:bg-zinc-700 text-xs font-semibold text-emerald-300 border border-white/5">+1 min</button>
+          <button type="button" data-nudge="300" class="nudge-btn py-2 rounded-lg bg-zinc-800/80 hover:bg-zinc-700 text-xs font-semibold text-emerald-300 border border-white/5">+5 min</button>
+        </div>
+      </div>
+
+      <!-- Set Any Custom Time -->
+      <div class="rounded-2xl bg-zinc-900/70 border border-white/10 p-4 space-y-3">
+        <div class="flex items-center justify-between">
+          <h2 class="text-xs font-bold uppercase tracking-wider text-zinc-400">Set Any Duration</h2>
+          <span class="text-[11px] text-zinc-500">Updates stage immediately</span>
+        </div>
+
+        <!-- Quick Presets -->
+        <div class="flex flex-wrap gap-1.5">
+          <button type="button" data-preset="5" class="preset-btn px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-indigo-600 text-xs font-semibold text-zinc-200 transition-colors">5m</button>
+          <button type="button" data-preset="10" class="preset-btn px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-indigo-600 text-xs font-semibold text-zinc-200 transition-colors">10m</button>
+          <button type="button" data-preset="15" class="preset-btn px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-indigo-600 text-xs font-semibold text-zinc-200 transition-colors">15m</button>
+          <button type="button" data-preset="20" class="preset-btn px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-indigo-600 text-xs font-semibold text-zinc-200 transition-colors">20m</button>
+          <button type="button" data-preset="30" class="preset-btn px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-indigo-600 text-xs font-semibold text-zinc-200 transition-colors">30m</button>
+          <button type="button" data-preset="45" class="preset-btn px-3 py-1.5 rounded-lg bg-indigo-600/30 border border-indigo-400/40 hover:bg-indigo-600 text-xs font-semibold text-indigo-200 transition-colors">45m</button>
+          <button type="button" data-preset="60" class="preset-btn px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-indigo-600 text-xs font-semibold text-zinc-200 transition-colors">60m</button>
+        </div>
+
+        <!-- Custom MM:SS Inputs -->
+        <div class="grid grid-cols-12 gap-2 items-end pt-1">
+          <div class="col-span-3">
+            <label for="inputCustomMin" class="block text-[11px] text-zinc-400 mb-1">Minutes</label>
+            <input id="inputCustomMin" type="number" min="0" max="999" value="45" class="w-full px-3 py-2 rounded-lg bg-zinc-950 border border-white/15 text-white text-sm font-semibold tabular-nums focus:outline-none focus:border-indigo-500" />
+          </div>
+          <div class="col-span-3">
+            <label for="inputCustomSec" class="block text-[11px] text-zinc-400 mb-1">Seconds</label>
+            <input id="inputCustomSec" type="number" min="0" max="59" value="0" class="w-full px-3 py-2 rounded-lg bg-zinc-950 border border-white/15 text-white text-sm font-semibold tabular-nums focus:outline-none focus:border-indigo-500" />
+          </div>
+          <div class="col-span-3">
+            <button id="btnApplyCustom" type="button" class="w-full py-2 px-2 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-xs font-semibold text-white border border-white/10 transition-colors">
+              Set Ready
+            </button>
+          </div>
+          <div class="col-span-3">
+            <button id="btnApplyCustomStart" type="button" class="w-full py-2 px-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-semibold text-white transition-colors">
+              Set &amp; Go
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Panel Discussions Queue (Panel 1, Panel 2, ...) -->
+      <div class="rounded-2xl bg-zinc-900/70 border border-white/10 p-4 space-y-3">
+        <div class="flex items-center justify-between gap-2">
+          <div>
+            <h2 class="text-xs font-bold uppercase tracking-wider text-zinc-400">Panel Discussions Queue</h2>
+            <p class="text-[11px] text-zinc-500">Switch between Panel 1, Panel 2, or add more sessions</p>
+          </div>
+          <button id="btnRemoteNextPanel" type="button" class="px-3 py-1.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/30 text-amber-200 text-xs font-semibold transition-colors shrink-0">
+            Next Panel →
+          </button>
+        </div>
+
+        <div id="sessionList" class="space-y-2"></div>
+
+        <!-- Add New Session Inline Form -->
+        <div class="grid grid-cols-12 gap-2 pt-2 border-t border-white/5">
+          <input id="inputNewSessionTitle" type="text" placeholder="e.g. Session 3" class="col-span-6 px-3 py-2 rounded-lg bg-zinc-950 border border-white/10 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-indigo-500" />
+          <input id="inputNewSessionMin" type="number" min="1" max="999" value="45" placeholder="Min" class="col-span-3 px-3 py-2 rounded-lg bg-zinc-950 border border-white/10 text-xs text-white tabular-nums focus:outline-none focus:border-indigo-500" />
+          <button id="btnAddSession" type="button" class="col-span-3 py-2 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-xs font-semibold text-zinc-200 border border-white/10 transition-colors">
+            + Add
+          </button>
+        </div>
+      </div>
+
+      <!-- Backstage Flash Cue Message -->
+      <div class="rounded-2xl bg-zinc-900/70 border border-white/10 p-4 space-y-3">
+        <div class="flex items-center justify-between">
+          <h2 class="text-xs font-bold uppercase tracking-wider text-zinc-400">Stage Cue Message (Optional)</h2>
+          <button id="btnClearCue" type="button" class="text-[11px] text-zinc-400 hover:text-white underline">Clear Cue</button>
+        </div>
+        <div class="flex flex-wrap gap-1.5">
+          <button type="button" data-cue="5 MINUTES LEFT" class="cue-preset px-2.5 py-1 rounded-md bg-zinc-800 hover:bg-amber-600/40 text-[11px] text-zinc-200 border border-white/5">5 Mins Left</button>
+          <button type="button" data-cue="PLEASE WRAP UP" class="cue-preset px-2.5 py-1 rounded-md bg-zinc-800 hover:bg-red-600/40 text-[11px] text-zinc-200 border border-white/5">Wrap Up</button>
+          <button type="button" data-cue="Q&amp;A TIME" class="cue-preset px-2.5 py-1 rounded-md bg-zinc-800 hover:bg-indigo-600/40 text-[11px] text-zinc-200 border border-white/5">Q&amp;A Time</button>
+          <button type="button" data-cue="NEXT SPEAKER" class="cue-preset px-2.5 py-1 rounded-md bg-zinc-800 hover:bg-indigo-600/40 text-[11px] text-zinc-200 border border-white/5">Next Speaker</button>
+        </div>
+        <div class="flex gap-2">
+          <input id="inputCueText" type="text" maxlength="80" placeholder="Type short cue for panelists..." class="flex-1 px-3 py-2 rounded-lg bg-zinc-950 border border-white/10 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-indigo-500" />
+          <button id="btnSendCue" type="button" class="px-4 py-2 rounded-lg bg-amber-600 hover:bg-amber-500 text-xs font-semibold text-white transition-colors">
+            Show
+          </button>
+        </div>
+      </div>
+
+      <!-- Display Options -->
+      <div class="rounded-2xl bg-zinc-900/70 border border-white/10 p-4 space-y-3">
+        <h2 class="text-xs font-bold uppercase tracking-wider text-zinc-400">Stage Display Options</h2>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+          <label class="flex items-center justify-between p-2.5 rounded-xl bg-zinc-950/70 border border-white/5 cursor-pointer">
+            <span class="text-zinc-300">Count Overtime (+00:01)</span>
+            <input id="chkOvertime" type="checkbox" checked class="w-4 h-4 accent-indigo-500" />
+          </label>
+          <label class="flex items-center justify-between p-2.5 rounded-xl bg-zinc-950/70 border border-white/5 cursor-pointer">
+            <span class="text-zinc-300">Gentle Chime at 00:00</span>
+            <input id="chkChime" type="checkbox" class="w-4 h-4 accent-indigo-500" />
+          </label>
+          <div class="flex items-center justify-between p-2.5 rounded-xl bg-zinc-950/70 border border-white/5">
+            <span class="text-zinc-300">Yellow / Red Alert (min)</span>
+            <div class="flex items-center gap-1.5">
+              <input id="inputWarnYellow" type="number" min="1" max="60" value="5" class="w-12 px-1.5 py-0.5 rounded bg-zinc-900 border border-white/15 text-center text-amber-300 tabular-nums" />
+              <span class="text-zinc-500">/</span>
+              <input id="inputWarnRed" type="number" min="1" max="30" value="1" class="w-12 px-1.5 py-0.5 rounded bg-zinc-900 border border-white/15 text-center text-red-400 tabular-nums" />
+            </div>
+          </div>
+        </div>
+      </div>
+
+    </div>
+  </section>
+
+  <!-- ========================================================= -->
+  <!-- PAIRING / REMOTE SETUP MODAL                              -->
+  <!-- ========================================================= -->
+  <div id="pairModal" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="w-full max-w-md rounded-2xl bg-zinc-900 border border-white/15 p-5 shadow-2xl space-y-4">
+      <div class="flex items-center justify-between">
+        <h3 class="text-base font-bold text-white">Remote Control Pairing</h3>
+        <button id="btnClosePairModal" type="button" class="text-zinc-400 hover:text-white text-sm px-2 py-1 rounded-lg hover:bg-white/10">✕</button>
+      </div>
+
+      <p class="text-xs text-zinc-400 leading-relaxed">
+        Open the Remote link on your phone or second laptop to start, pause, reset to any time, or switch panels without touching the stage laptop.
+      </p>
+
+      <!-- Room Code Input -->
+      <div class="space-y-1.5">
+        <label for="inputRoomCode" class="block text-[11px] font-semibold uppercase tracking-wider text-zinc-400">Room Code (Shared Secret)</label>
+        <div class="flex gap-2">
+          <input id="inputRoomCode" type="text" maxlength="24" class="flex-1 px-3 py-2 rounded-lg bg-zinc-950 border border-white/15 text-sm font-mono uppercase tracking-widest text-white focus:outline-none focus:border-indigo-500" />
+          <button id="btnSaveRoomCode" type="button" class="px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-semibold text-white">Apply</button>
+          <button id="btnRandomRoom" type="button" title="Generate new room code" class="px-2.5 py-2 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-xs text-zinc-300 border border-white/10">New</button>
+        </div>
+      </div>
+
+      <!-- QR Code + Remote URL -->
+      <div class="flex flex-col items-center gap-3 p-4 rounded-xl bg-zinc-950/90 border border-white/10">
+        <div id="qrContainer" class="p-2 bg-white rounded-xl"></div>
+        <div class="w-full space-y-1.5">
+          <div id="remoteUrlDisplay" class="w-full px-2.5 py-1.5 rounded-lg bg-zinc-900 border border-white/10 text-[11px] font-mono text-zinc-300 truncate select-all"></div>
+          <div class="grid grid-cols-2 gap-2">
+            <button id="btnCopyRemoteUrl" type="button" class="py-2 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-xs font-semibold text-white border border-white/10 transition-colors">
+              Copy Remote Link
+            </button>
+            <button id="btnOpenRemoteFromModal" type="button" class="py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-semibold text-white transition-colors">
+              Open Remote Here
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Sync Info Note -->
+      <div class="text-[11px] text-zinc-500 leading-relaxed bg-white/[0.03] rounded-lg p-2.5 border border-white/5">
+        <strong class="text-zinc-300">How sync works on GitHub Pages:</strong> Commands relay live over HTTPS via <code class="text-zinc-300">ntfy.sh</code> (no backend or login required). Keep both devices online to send commands; once running, the timer counts accurately even if Wi-Fi drops.
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Notification -->
+  <div id="toast" class="fixed top-4 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full bg-zinc-800/95 border border-white/15 text-xs font-medium text-white shadow-xl opacity-0 pointer-events-none transition-opacity duration-300">
+  </div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      // =========================================================
+      // SAFE STORAGE & URL HELPERS
+      // =========================================================
+      function safeGet(key, fallback) {
+        try {
+          const val = localStorage.getItem(key);
+          return val !== null ? val : fallback;
+        } catch (e) {
+          return fallback;
+        }
+      }
+      function safeSet(key, val) {
+        try {
+          localStorage.setItem(key, val);
+        } catch (e) {
+          // Ignore sandbox storage errors
+        }
+      }
+      function randomRoomCode() {
+        const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+        let out = 'PNL';
+        for (let i = 0; i < 4; i++) {
+          out += chars.charAt(Math.floor(Math.random() * chars.length));
+        }
+        return out;
+      }
+      function sanitizeRoom(raw) {
+        const cleaned = String(raw || '').toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 24);
+        return cleaned || randomRoomCode();
+      }
+
+      const params = new URLSearchParams(window.location.search);
+      const urlMode = (params.get('mode') || '').toLowerCase();
+      const urlRoom = params.get('room');
+      const urlMin = parseFloat(params.get('min'));
+      const urlAutoStart = params.get('autostart') === '1' || params.get('autostart') === 'true';
+
+      let roomCode = sanitizeRoom(urlRoom || safeGet('panel_timer_room_v1', '') || randomRoomCode());
+      safeSet('panel_timer_room_v1', roomCode);
+
+      let currentMode = urlMode === 'remote' ? 'remote' : 'stage';
+
+      // =========================================================
+      // AUTHORITATIVE TIMER STATE
+      // =========================================================
+      const defaultDurationSec = (!isNaN(urlMin) && urlMin > 0 && urlMin <= 999) ? Math.round(urlMin * 60) : 45 * 60;
+
+      let state = {
+        v: 1,
+        rev: Date.now(),
+        status: urlAutoStart ? 'running' : 'paused', // 'running' | 'paused'
+        durationSec: defaultDurationSec,
+        remainingSec: defaultDurationSec,
+        anchorTime: urlAutoStart ? Date.now() : null,
+        panelTitle: 'Session 1',
+        showTitle: false,
+        cueMessage: '',
+        overtimeEnabled: true,
+        chimeEnabled: false,
+        warnYellowSec: 300,
+        warnRedSec: 60,
+        sessions: [
+          { id: 'p1', title: 'Session 1', minutes: Math.max(1, Math.round(defaultDurationSec / 60)) },
+          { id: 'p2', title: 'Session 2', minutes: 45 }
+        ],
+        activeSessionId: 'p1'
+      };
+
+      // Load saved state for this room if no explicit URL override
+      if (!urlMin && !urlAutoStart) {
+        try {
+          const saved = safeGet('panel_timer_state_' + roomCode, '');
+          if (saved) {
+            const parsed = JSON.parse(saved);
+            if (parsed && typeof parsed.durationSec === 'number') {
+              state = Object.assign({}, state, parsed);
+            }
+          }
+        } catch (e) {
+          // Keep default state
+        }
+      }
+
+      let chimePlayedForRev = null;
+      let lastSyncTime = null;
+      let syncHealthy = true;
+      let syncPollTimer = null;
+      let renderInterval = null;
+      let idleTimeout = null;
+      let wakeLockSentinel = null;
+      let wakeLockActive = false;
+      let audioCtx = null;
+
+      // Local BroadcastChannel for instant multi-tab sync
+      let bc = null;
+      function initBroadcastChannel() {
+        try {
+          if (bc) bc.close();
+          if (typeof BroadcastChannel !== 'undefined') {
+            bc = new BroadcastChannel('panel_timer_bc_' + roomCode);
+            bc.onmessage = function (ev) {
+              if (ev.data && ev.data.rev && ev.data.rev > state.rev) {
+                applyIncomingState(ev.data, 'local');
+              }
+            };
+          }
+        } catch (e) {
+          bc = null;
+        }
+      }
+
+      // =========================================================
+      // DOM ELEMENTS
+      // =========================================================
+      const el = {
+        topProgressWrap: document.getElementById('topProgressWrap'),
+        topProgressBar: document.getElementById('topProgressBar'),
+        stageView: document.getElementById('stageView'),
+        stageTimerDisplay: document.getElementById('stageTimerDisplay'),
+        stageStateBadge: document.getElementById('stageStateBadge'),
+        stageStateDot: document.getElementById('stageStateDot'),
+        stageStateText: document.getElementById('stageStateText'),
+        stageCueBanner: document.getElementById('stageCueBanner'),
+        stageToolbar: document.getElementById('stageToolbar'),
+        btnWakeLock: document.getElementById('btnWakeLock'),
+        wakeDot: document.getElementById('wakeDot'),
+        wakeLabel: document.getElementById('wakeLabel'),
+        btnOpenPairModal: document.getElementById('btnOpenPairModal'),
+        syncDot: document.getElementById('syncDot'),
+        syncRoomChip: document.getElementById('syncRoomChip'),
+        btnStagePlayPause: document.getElementById('btnStagePlayPause'),
+        btnStageReset: document.getElementById('btnStageReset'),
+        btnStageNextPanel: document.getElementById('btnStageNextPanel'),
+        btnStageFullscreen: document.getElementById('btnStageFullscreen'),
+        btnSwitchToRemote: document.getElementById('btnSwitchToRemote'),
+
+        remoteView: document.getElementById('remoteView'),
+        remoteSyncDot: document.getElementById('remoteSyncDot'),
+        remoteSyncStatus: document.getElementById('remoteSyncStatus'),
+        btnRemotePair: document.getElementById('btnRemotePair'),
+        btnSwitchToStage: document.getElementById('btnSwitchToStage'),
+        remoteActivePanelLabel: document.getElementById('remoteActivePanelLabel'),
+        remoteStatusPill: document.getElementById('remoteStatusPill'),
+        remoteTimerMirror: document.getElementById('remoteTimerMirror'),
+        btnRemoteStartPause: document.getElementById('btnRemoteStartPause'),
+        btnRemoteReset: document.getElementById('btnRemoteReset'),
+        inputCustomMin: document.getElementById('inputCustomMin'),
+        inputCustomSec: document.getElementById('inputCustomSec'),
+        btnApplyCustom: document.getElementById('btnApplyCustom'),
+        btnApplyCustomStart: document.getElementById('btnApplyCustomStart'),
+        btnRemoteNextPanel: document.getElementById('btnRemoteNextPanel'),
+        sessionList: document.getElementById('sessionList'),
+        inputNewSessionTitle: document.getElementById('inputNewSessionTitle'),
+        inputNewSessionMin: document.getElementById('inputNewSessionMin'),
+        btnAddSession: document.getElementById('btnAddSession'),
+        btnClearCue: document.getElementById('btnClearCue'),
+        inputCueText: document.getElementById('inputCueText'),
+        btnSendCue: document.getElementById('btnSendCue'),
+        chkOvertime: document.getElementById('chkOvertime'),
+        chkChime: document.getElementById('chkChime'),
+        inputWarnYellow: document.getElementById('inputWarnYellow'),
+        inputWarnRed: document.getElementById('inputWarnRed'),
+
+        pairModal: document.getElementById('pairModal'),
+        btnClosePairModal: document.getElementById('btnClosePairModal'),
+        inputRoomCode: document.getElementById('inputRoomCode'),
+        btnSaveRoomCode: document.getElementById('btnSaveRoomCode'),
+        btnRandomRoom: document.getElementById('btnRandomRoom'),
+        qrContainer: document.getElementById('qrContainer'),
+        remoteUrlDisplay: document.getElementById('remoteUrlDisplay'),
+        btnCopyRemoteUrl: document.getElementById('btnCopyRemoteUrl'),
+        btnOpenRemoteFromModal: document.getElementById('btnOpenRemoteFromModal'),
+        toast: document.getElementById('toast')
+      };
+
+      // =========================================================
+      // TOAST HELPER
+      // =========================================================
+      let toastTimer = null;
+      function showToast(msg) {
+        el.toast.textContent = msg;
+        el.toast.classList.remove('opacity-0');
+        el.toast.classList.add('opacity-100');
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(function () {
+          el.toast.classList.remove('opacity-100');
+          el.toast.classList.add('opacity-0');
+        }, 2200);
+      }
+
+      // =========================================================
+      // SCREEN WAKE LOCK (PREVENT SLEEP MODE)
+      // =========================================================
+      function updateWakeUI() {
+        if (wakeLockActive) {
+          el.wakeDot.className = 'w-1.5 h-1.5 rounded-full bg-emerald-400';
+          el.wakeLabel.textContent = 'Awake';
+        } else {
+          el.wakeDot.className = 'w-1.5 h-1.5 rounded-full bg-amber-400';
+          el.wakeLabel.textContent = 'Wake Off';
+        }
+      }
+
+      async function requestWakeLock(silent) {
+        if (!('wakeLock' in navigator)) {
+          wakeLockActive = false;
+          updateWakeUI();
+          if (!silent) showToast('Wake Lock not supported in this browser — disable OS sleep');
+          return;
+        }
+        try {
+          if (wakeLockSentinel) {
+            try { await wakeLockSentinel.release(); } catch (e) {}
+          }
+          wakeLockSentinel = await navigator.wakeLock.request('screen');
+          wakeLockActive = true;
+          updateWakeUI();
+          wakeLockSentinel.addEventListener('release', function () {
+            wakeLockActive = false;
+            updateWakeUI();
+          });
+          if (!silent) showToast('Screen Wake Lock enabled');
+        } catch (err) {
+          wakeLockActive = false;
+          updateWakeUI();
+          if (!silent) showToast('Tap anywhere to activate Wake Lock');
+        }
+      }
+
+      document.addEventListener('visibilitychange', function () {
+        if (document.visibilityState === 'visible' && currentMode === 'stage') {
+          requestWakeLock(true);
+        }
+      });
+
+      // Re-attempt wake lock on first user gesture
+      let firstGestureDone = false;
+      function handleFirstGesture() {
+        if (!firstGestureDone) {
+          firstGestureDone = true;
+          if (currentMode === 'stage' && !wakeLockActive) {
+            requestWakeLock(true);
+          }
+        }
+      }
+      document.addEventListener('pointerdown', handleFirstGesture, { passive: true });
+      document.addEventListener('keydown', handleFirstGesture, { passive: true });
+
+      // =========================================================
+      // GENTLE CHIME (WEB AUDIO API)
+      // =========================================================
+      function playGentleChime() {
+        try {
+          const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+          if (!AudioContextClass) return;
+          if (!audioCtx) audioCtx = new AudioContextClass();
+          if (audioCtx.state === 'suspended') audioCtx.resume();
+          const now = audioCtx.currentTime;
+          [523.25, 659.25].forEach(function (freq, idx) {
+            const osc = audioCtx.createOscillator();
+            const gain = audioCtx.createGain();
+            osc.type = 'sine';
+            osc.frequency.setValueAtTime(freq, now + idx * 0.22);
+            gain.gain.setValueAtTime(0.001, now + idx * 0.22);
+            gain.gain.exponentialRampToValueAtTime(0.18, now + idx * 0.22 + 0.04);
+            gain.gain.exponentialRampToValueAtTime(0.0001, now + idx * 0.22 + 0.9);
+            osc.connect(gain);
+            gain.connect(audioCtx.destination);
+            osc.start(now + idx * 0.22);
+            osc.stop(now + idx * 0.22 + 0.95);
+          });
+        } catch (e) {
+          // Ignore audio errors if blocked before gesture
+        }
+      }
+
+      // =========================================================
+      // HTTPS CLOUD SYNC (ntfy.sh) + LOCAL SYNC
+      // =========================================================
+      function getNtfyTopic() {
+        return 'stagetimer_ghp_' + roomCode.toLowerCase();
+      }
+
+      async function publishState() {
+        state.rev = Date.now();
+        safeSet('panel_timer_state_' + roomCode, JSON.stringify(state));
+
+        if (bc) {
+          try { bc.postMessage(state); } catch (e) {}
+        }
+
+        // Publish over HTTPS to ntfy.sh for cross-device remote control
+        try {
+          const res = await fetch('https://ntfy.sh/' + encodeURIComponent(getNtfyTopic()), {
+            method: 'POST',
+            body: JSON.stringify(state)
+          });
+          if (res.ok) {
+            lastSyncTime = Date.now();
+            syncHealthy = true;
+          } else {
+            syncHealthy = false;
+          }
+        } catch (e) {
+          syncHealthy = false;
+        }
+        updateSyncBadges();
+      }
+
+      async function pollCloudState() {
+        try {
+          const url = 'https://ntfy.sh/' + encodeURIComponent(getNtfyTopic()) + '/json?poll=1&since=latest';
+          const res = await fetch(url, { cache: 'no-store' });
+          if (!res.ok) {
+            syncHealthy = false;
+            updateSyncBadges();
+            return;
+          }
+          const text = await res.text();
+          syncHealthy = true;
+          lastSyncTime = Date.now();
+          if (text && text.trim()) {
+            const lines = text.trim().split('\n');
+            for (let i = lines.length - 1; i >= 0; i--) {
+              try {
+                const env = JSON.parse(lines[i]);
+                if (env && env.event === 'message' && env.message) {
+                  const incoming = JSON.parse(env.message);
+                  if (incoming && typeof incoming.rev === 'number' && incoming.rev > state.rev) {
+                    applyIncomingState(incoming, 'cloud');
+                  }
+                  break;
+                }
+              } catch (parseErr) {
+                // Skip non-JSON lines
+              }
+            }
+          }
+        } catch (e) {
+          syncHealthy = false;
+        }
+        updateSyncBadges();
+      }
+
+      function applyIncomingState(incoming, source) {
+        state = Object.assign({}, state, incoming);
+        safeSet('panel_timer_state_' + roomCode, JSON.stringify(state));
+        syncFormInputsFromState();
+        renderSessionList();
+        renderTick();
+        if (source === 'cloud' && currentMode === 'stage') {
+          // Briefly pulse sync dot to confirm remote command arrived
+          el.syncDot.className = 'w-1.5 h-1.5 rounded-full bg-indigo-400';
+          setTimeout(updateSyncBadges, 500);
+        }
+      }
+
+      function startPolling() {
+        if (syncPollTimer) clearInterval(syncPollTimer);
+        pollCloudState();
+        syncPollTimer = setInterval(pollCloudState, 2000);
+      }
+
+      function updateSyncBadges() {
+        el.syncRoomChip.textContent = roomCode;
+        if (syncHealthy) {
+          el.syncDot.className = 'w-1.5 h-1.5 rounded-full bg-emerald-400';
+          el.remoteSyncDot.className = 'w-2.5 h-2.5 rounded-full bg-emerald-400 shrink-0';
+          el.remoteSyncStatus.textContent = 'Live Sync • Room ' + roomCode;
+        } else {
+          el.syncDot.className = 'w-1.5 h-1.5 rounded-full bg-amber-400';
+          el.remoteSyncDot.className = 'w-2.5 h-2.5 rounded-full bg-amber-400 shrink-0';
+          el.remoteSyncStatus.textContent = 'Local Mode (Offline) • Room ' + roomCode;
+        }
+      }
+
+      // =========================================================
+      // TIMER COMPUTATION & FORMATTING
+      // =========================================================
+      function getCurrentRemainingSec() {
+        if (state.status === 'running' && state.anchorTime) {
+          const elapsed = (Date.now() - state.anchorTime) / 1000;
+          const rem = state.remainingSec - elapsed;
+          if (!state.overtimeEnabled && rem <= 0) return 0;
+          return rem;
+        }
+        return state.remainingSec;
+      }
+
+      function formatTime(secFloat) {
+        const isNeg = secFloat < -0.05;
+        const absSec = Math.max(0, isNeg ? Math.floor(Math.abs(secFloat)) : Math.ceil(secFloat));
+        const hrs = Math.floor(absSec / 3600);
+        const mins = Math.floor((absSec % 3600) / 60);
+        const secs = absSec % 60;
+        const pad = function (n) { return n < 10 ? '0' + n : '' + n; };
+        const prefix = isNeg ? '+' : '';
+        if (hrs > 0) {
+          return { text: prefix + hrs + ':' + pad(mins) + ':' + pad(secs), hasHours: true, isOvertime: isNeg };
+        }
+        return { text: prefix + pad(mins) + ':' + pad(secs), hasHours: false, isOvertime: isNeg };
+      }
+
+      // =========================================================
+      // ACTIONS (MUTATE STATE & PUBLISH)
+      // =========================================================
+      function toggleStartPause() {
+        const currentRem = getCurrentRemainingSec();
+        if (state.status === 'running') {
+          state.remainingSec = currentRem;
+          state.status = 'paused';
+          state.anchorTime = null;
+        } else {
+          if (!state.overtimeEnabled && currentRem <= 0) {
+            state.remainingSec = state.durationSec;
+          } else {
+            state.remainingSec = currentRem;
+          }
+          state.status = 'running';
+          state.anchorTime = Date.now();
+        }
+        renderTick();
+        publishState();
+      }
+
+      function resetTimer(autoStart) {
+        state.remainingSec = state.durationSec;
+        state.status = autoStart ? 'running' : 'paused';
+        state.anchorTime = autoStart ? Date.now() : null;
+        chimePlayedForRev = null;
+        renderTick();
+        publishState();
+      }
+
+      function setDuration(totalSec, autoStart) {
+        const clamped = Math.max(1, Math.min(999 * 60 + 59, Math.round(totalSec)));
+        state.durationSec = clamped;
+        state.remainingSec = clamped;
+        state.status = autoStart ? 'running' : 'paused';
+        state.anchorTime = autoStart ? Date.now() : null;
+        chimePlayedForRev = null;
+        syncFormInputsFromState();
+        renderTick();
+        publishState();
+      }
+
+      function nudgeTime(deltaSec) {
+        const currentRem = getCurrentRemainingSec();
+        const nextRem = Math.max(0, currentRem + deltaSec);
+        state.remainingSec = nextRem;
+        if (nextRem > state.durationSec) {
+          state.durationSec = Math.ceil(nextRem);
+        }
+        if (state.status === 'running') {
+          state.anchorTime = Date.now();
+        }
+        renderTick();
+        publishState();
+      }
+
+      function loadSession(sessionId, autoStart) {
+        const s = state.sessions.find(function (item) { return item.id === sessionId; });
+        if (!s) return;
+        state.activeSessionId = s.id;
+        state.panelTitle = s.title;
+        state.cueMessage = '';
+        state.durationSec = Math.max(1, Math.round(s.minutes * 60));
+        state.remainingSec = state.durationSec;
+        state.status = autoStart ? 'running' : 'paused';
+        state.anchorTime = autoStart ? Date.now() : null;
+        chimePlayedForRev = null;
+        syncFormInputsFromState();
+        renderSessionList();
+        renderTick();
+        publishState();
+        showToast('Loaded: ' + s.title + ' (' + s.minutes + 'm)');
+      }
+
+      function loadNextPanel(autoStart) {
+        if (!state.sessions || state.sessions.length === 0) return;
+        const idx = state.sessions.findIndex(function (s) { return s.id === state.activeSessionId; });
+        const nextIdx = (idx + 1) % state.sessions.length;
+        loadSession(state.sessions[nextIdx].id, autoStart);
+      }
+
+      function setCueMessage(msg) {
+        state.cueMessage = String(msg || '').trim();
+        el.inputCueText.value = state.cueMessage;
+        renderTick();
+        publishState();
+      }
+
+      // =========================================================
+      // RENDERING
+      // =========================================================
+      function renderTick() {
+        const rem = getCurrentRemainingSec();
+        const fmt = formatTime(rem);
+
+        // Chime check on stage when crossing 0
+        if (state.status === 'running' && state.chimeEnabled && rem <= 0 && chimePlayedForRev !== state.rev) {
+          chimePlayedForRev = state.rev;
+          if (currentMode === 'stage') playGentleChime();
+        }
+
+        // Auto-stop if overtime disabled and reached 0
+        if (state.status === 'running' && !state.overtimeEnabled && rem <= 0) {
+          state.remainingSec = 0;
+          state.status = 'paused';
+          state.anchorTime = null;
+        }
+
+        // Color severity
+        let colorClass = 'timer-normal';
+        let barColor = '#ffffff';
+        if (rem <= 0) {
+          colorClass = 'timer-overtime';
+          barColor = '#ff2e4c';
+        } else if (rem <= state.warnRedSec) {
+          colorClass = 'timer-critical';
+          barColor = '#ef4444';
+        } else if (rem <= state.warnYellowSec) {
+          colorClass = 'timer-warning';
+          barColor = '#fbbf24';
+        }
+
+        // Stage Display update
+        el.stageTimerDisplay.textContent = fmt.text;
+        el.stageTimerDisplay.className = 'stage-digits tabular-nums text-center ' + colorClass + (fmt.hasHours ? ' has-hours' : '');
+
+        // Progress bar
+        const pct = state.durationSec > 0 ? Math.max(0, Math.min(100, (rem / state.durationSec) * 100)) : 0;
+        el.topProgressBar.style.width = pct + '%';
+        el.topProgressBar.style.backgroundColor = barColor;
+
+        // State badge on stage (only when paused or time up)
+        if (rem <= 0) {
+          el.stageStateBadge.classList.remove('hidden');
+          el.stageStateBadge.classList.add('inline-flex');
+          el.stageStateDot.className = 'w-2 h-2 rounded-full bg-red-500 animate-ping';
+          el.stageStateText.textContent = fmt.isOvertime ? 'OVERTIME' : 'TIME UP';
+        } else if (state.status !== 'running') {
+          el.stageStateBadge.classList.remove('hidden');
+          el.stageStateBadge.classList.add('inline-flex');
+          el.stageStateDot.className = 'w-2 h-2 rounded-full bg-amber-400';
+          el.stageStateText.textContent = rem >= state.durationSec - 0.5 ? 'READY' : 'PAUSED';
+        } else {
+          el.stageStateBadge.classList.add('hidden');
+          el.stageStateBadge.classList.remove('inline-flex');
+        }
+
+        // Cue banner
+        if (state.cueMessage) {
+          el.stageCueBanner.textContent = state.cueMessage;
+          el.stageCueBanner.classList.remove('hidden');
+        } else {
+          el.stageCueBanner.classList.add('hidden');
+        }
+
+        // Tiny stage start/pause label
+        el.btnStagePlayPause.textContent = state.status === 'running' ? 'Pause' : 'Start';
+
+        // Remote Mirror update
+        el.remoteTimerMirror.textContent = fmt.text;
+        el.remoteTimerMirror.className = 'text-6xl sm:text-7xl font-black tabular-nums tracking-tight my-2 ' + (
+          rem <= 0 ? 'text-red-500' :
+          rem <= state.warnRedSec ? 'text-red-400' :
+          rem <= state.warnYellowSec ? 'text-amber-400' : 'text-white'
+        );
+        el.remoteActivePanelLabel.textContent = state.panelTitle || 'Panel Timer';
+
+        if (state.status === 'running') {
+          el.btnRemoteStartPause.textContent = 'Pause Timer';
+          el.btnRemoteStartPause.className = 'col-span-2 py-3.5 px-4 rounded-xl bg-amber-600 hover:bg-amber-500 active:scale-[0.99] text-white font-bold text-base shadow-lg transition-all';
+          el.remoteStatusPill.textContent = rem <= 0 ? 'OVERTIME' : 'RUNNING';
+          el.remoteStatusPill.className = 'px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider ' + (rem <= 0 ? 'bg-red-500/20 text-red-300' : 'bg-emerald-500/20 text-emerald-300');
+        } else {
+          el.btnRemoteStartPause.textContent = 'Start Timer';
+          el.btnRemoteStartPause.className = 'col-span-2 py-3.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:scale-[0.99] text-white font-bold text-base shadow-lg transition-all';
+          el.remoteStatusPill.textContent = rem <= 0 ? 'TIME UP' : (rem >= state.durationSec - 0.5 ? 'READY' : 'PAUSED');
+          el.remoteStatusPill.className = 'px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-zinc-800 text-zinc-300';
+        }
+      }
+
+      function renderSessionList() {
+        el.sessionList.innerHTML = '';
+        (state.sessions || []).forEach(function (sess) {
+          const isActive = sess.id === state.activeSessionId;
+          const row = document.createElement('div');
+          row.className = 'flex items-center justify-between gap-2 p-2.5 rounded-xl border transition-colors ' +
+            (isActive ? 'bg-indigo-500/15 border-indigo-400/40' : 'bg-zinc-950/70 border-white/5');
+
+          const info = document.createElement('div');
+          info.className = 'min-w-0 flex-1';
+          const titleEl = document.createElement('div');
+          titleEl.className = 'text-xs font-semibold text-white truncate flex items-center gap-1.5';
+          titleEl.textContent = sess.title;
+          if (isActive) {
+            const tag = document.createElement('span');
+            tag.className = 'text-[9px] uppercase tracking-wider px-1.5 py-0.5 rounded bg-indigo-500/30 text-indigo-200';
+            tag.textContent = 'Active';
+            titleEl.appendChild(tag);
+          }
+          const subEl = document.createElement('div');
+          subEl.className = 'text-[11px] text-zinc-400 tabular-nums';
+          subEl.textContent = sess.minutes + ' min';
+          info.appendChild(titleEl);
+          info.appendChild(subEl);
+
+          const actions = document.createElement('div');
+          actions.className = 'flex items-center gap-1.5 shrink-0';
+
+          const btnLoad = document.createElement('button');
+          btnLoad.type = 'button';
+          btnLoad.className = 'px-2.5 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-[11px] font-medium text-zinc-200';
+          btnLoad.textContent = 'Load';
+          btnLoad.addEventListener('click', function () { loadSession(sess.id, false); });
+
+          const btnGo = document.createElement('button');
+          btnGo.type = 'button';
+          btnGo.className = 'px-2.5 py-1 rounded-lg bg-emerald-600/80 hover:bg-emerald-500 text-[11px] font-semibold text-white';
+          btnGo.textContent = 'Start';
+          btnGo.addEventListener('click', function () { loadSession(sess.id, true); });
+
+          actions.appendChild(btnLoad);
+          actions.appendChild(btnGo);
+
+          if (state.sessions.length > 1) {
+            const btnDel = document.createElement('button');
+            btnDel.type = 'button';
+            btnDel.title = 'Remove session';
+            btnDel.className = 'px-2 py-1 rounded-lg text-[11px] text-zinc-500 hover:text-red-400 hover:bg-red-500/10';
+            btnDel.textContent = '✕';
+            btnDel.addEventListener('click', function () {
+              state.sessions = state.sessions.filter(function (item) { return item.id !== sess.id; });
+              if (state.activeSessionId === sess.id && state.sessions.length > 0) {
+                state.activeSessionId = state.sessions[0].id;
+              }
+              renderSessionList();
+              publishState();
+            });
+            actions.appendChild(btnDel);
+          }
+
+          row.appendChild(info);
+          row.appendChild(actions);
+          el.sessionList.appendChild(row);
+        });
+      }
+
+      function syncFormInputsFromState() {
+        const mins = Math.floor(state.durationSec / 60);
+        const secs = state.durationSec % 60;
+        el.inputCustomMin.value = mins;
+        el.inputCustomSec.value = secs;
+        el.chkOvertime.checked = !!state.overtimeEnabled;
+        el.chkChime.checked = !!state.chimeEnabled;
+        el.inputWarnYellow.value = Math.max(1, Math.round(state.warnYellowSec / 60));
+        el.inputWarnRed.value = Math.max(1, Math.round(state.warnRedSec / 60));
+        el.inputCueText.value = state.cueMessage || '';
+      }
+
+      // =========================================================
+      // MODE SWITCHING & PAIRING MODAL
+      // =========================================================
+      function setMode(mode) {
+        currentMode = mode === 'remote' ? 'remote' : 'stage';
+        if (currentMode === 'remote') {
+          el.stageView.classList.add('hidden');
+          el.topProgressWrap.classList.add('hidden');
+          el.remoteView.classList.remove('hidden');
+        } else {
+          el.remoteView.classList.add('hidden');
+          el.stageView.classList.remove('hidden');
+          el.topProgressWrap.classList.remove('hidden');
+          requestWakeLock(true);
+        }
+        renderTick();
+      }
+
+      function getRemoteShareUrl() {
+        const base = window.location.href.split('?')[0].split('#')[0];
+        if (base.indexOf('shivampundit.github.io') !== -1) {
+          return base + '?mode=remote&room=' + encodeURIComponent(roomCode);
+        }
+        return 'https://shivampundit.github.io/timer/?mode=remote&room=' + encodeURIComponent(roomCode);
+      }
+
+      function renderPairingModal() {
+        el.inputRoomCode.value = roomCode;
+        const remoteUrl = getRemoteShareUrl();
+        el.remoteUrlDisplay.textContent = remoteUrl;
+        el.qrContainer.innerHTML = '';
+        try {
+          if (typeof qrcode === 'function') {
+            const qr = qrcode(0, 'M');
+            qr.addData(remoteUrl);
+            qr.make();
+            el.qrContainer.innerHTML = qr.createSvgTag(4, 0);
+          } else {
+            el.qrContainer.innerHTML = '<div class="text-xs text-zinc-700 p-4 font-mono">' + roomCode + '</div>';
+          }
+        } catch (e) {
+          el.qrContainer.innerHTML = '<div class="text-xs text-zinc-700 p-4 font-mono">' + roomCode + '</div>';
+        }
+      }
+
+      function openPairModal() {
+        renderPairingModal();
+        el.pairModal.classList.remove('hidden');
+      }
+
+      function closePairModal() {
+        el.pairModal.classList.add('hidden');
+      }
+
+      function changeRoomCode(newCode) {
+        roomCode = sanitizeRoom(newCode);
+        safeSet('panel_timer_room_v1', roomCode);
+        initBroadcastChannel();
+        renderPairingModal();
+        updateSyncBadges();
+        startPolling();
+        showToast('Room updated to ' + roomCode);
+      }
+
+      function copyText(text) {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text).then(function () {
+            showToast('Remote link copied!');
+          }).catch(function () {
+            fallbackCopy(text);
+          });
+        } else {
+          fallbackCopy(text);
+        }
+      }
+
+      function fallbackCopy(text) {
+        try {
+          const ta = document.createElement('textarea');
+          ta.value = text;
+          ta.style.position = 'fixed';
+          ta.style.opacity = '0';
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand('copy');
+          document.body.removeChild(ta);
+          showToast('Remote link copied!');
+        } catch (e) {
+          showToast('Select and copy the link above');
+        }
+      }
+
+      // =========================================================
+      // IDLE TOOLBAR FADE (STAGE MODE)
+      // =========================================================
+      function resetIdleTimer() {
+        el.stageToolbar.classList.remove('idle-hidden');
+        clearTimeout(idleTimeout);
+        idleTimeout = setTimeout(function () {
+          el.stageToolbar.classList.add('idle-hidden');
+        }, 4000);
+      }
+      document.addEventListener('mousemove', resetIdleTimer, { passive: true });
+      document.addEventListener('touchstart', resetIdleTimer, { passive: true });
+
+      // =========================================================
+      // EVENT LISTENERS
+      // =========================================================
+      el.btnWakeLock.addEventListener('click', function () { requestWakeLock(false); });
+      el.btnOpenPairModal.addEventListener('click', openPairModal);
+      el.btnRemotePair.addEventListener('click', openPairModal);
+      el.btnClosePairModal.addEventListener('click', closePairModal);
+      el.pairModal.addEventListener('click', function (e) {
+        if (e.target === el.pairModal) closePairModal();
+      });
+
+      el.btnSaveRoomCode.addEventListener('click', function () {
+        changeRoomCode(el.inputRoomCode.value);
+      });
+      el.btnRandomRoom.addEventListener('click', function () {
+        changeRoomCode(randomRoomCode());
+      });
+      el.btnCopyRemoteUrl.addEventListener('click', function () {
+        copyText(getRemoteShareUrl());
+      });
+      el.btnOpenRemoteFromModal.addEventListener('click', function () {
+        closePairModal();
+        setMode('remote');
+      });
+
+      el.btnStagePlayPause.addEventListener('click', toggleStartPause);
+      el.btnStageReset.addEventListener('click', function () { resetTimer(false); });
+      el.btnStageNextPanel.addEventListener('click', function () { loadNextPanel(false); });
+      el.btnSwitchToRemote.addEventListener('click', function () { setMode('remote'); });
+      el.btnSwitchToStage.addEventListener('click', function () { setMode('stage'); });
+
+      el.btnStageFullscreen.addEventListener('click', function () {
+        try {
+          if (!document.fullscreenElement) {
+            document.documentElement.requestFullscreen();
+          } else {
+            document.exitFullscreen();
+          }
+        } catch (e) {
+          showToast('Fullscreen unavailable in preview');
+        }
+      });
+
+      el.btnRemoteStartPause.addEventListener('click', toggleStartPause);
+      el.btnRemoteReset.addEventListener('click', function () { resetTimer(false); });
+      el.btnRemoteNextPanel.addEventListener('click', function () { loadNextPanel(false); });
+
+      document.querySelectorAll('.nudge-btn').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          const delta = parseInt(btn.getAttribute('data-nudge'), 10);
+          if (!isNaN(delta)) nudgeTime(delta);
+        });
+      });
+
+      document.querySelectorAll('.preset-btn').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          const mins = parseInt(btn.getAttribute('data-preset'), 10);
+          if (!isNaN(mins) && mins > 0) {
+            setDuration(mins * 60, false);
+            showToast('Set to ' + mins + ' minutes');
+          }
+        });
+      });
+
+      el.btnApplyCustom.addEventListener('click', function () {
+        const m = Math.max(0, parseInt(el.inputCustomMin.value, 10) || 0);
+        const s = Math.max(0, Math.min(59, parseInt(el.inputCustomSec.value, 10) || 0));
+        if (m === 0 && s === 0) {
+          showToast('Enter at least 1 second');
+          return;
+        }
+        setDuration(m * 60 + s, false);
+        showToast('Timer set to ' + m + 'm ' + s + 's');
+      });
+
+      el.btnApplyCustomStart.addEventListener('click', function () {
+        const m = Math.max(0, parseInt(el.inputCustomMin.value, 10) || 0);
+        const s = Math.max(0, Math.min(59, parseInt(el.inputCustomSec.value, 10) || 0));
+        if (m === 0 && s === 0) {
+          showToast('Enter at least 1 second');
+          return;
+        }
+        setDuration(m * 60 + s, true);
+        showToast('Started ' + m + 'm ' + s + 's');
+      });
+
+      el.btnAddSession.addEventListener('click', function () {
+        const title = el.inputNewSessionTitle.value.trim() || ('Session ' + (state.sessions.length + 1));
+        const minutes = Math.max(1, Math.min(999, parseInt(el.inputNewSessionMin.value, 10) || 45));
+        state.sessions.push({
+          id: 'p' + Date.now(),
+          title: title,
+          minutes: minutes
+        });
+        el.inputNewSessionTitle.value = '';
+        renderSessionList();
+        publishState();
+        showToast('Added ' + title);
+      });
+
+      document.querySelectorAll('.cue-preset').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          setCueMessage(btn.getAttribute('data-cue'));
+        });
+      });
+      el.btnSendCue.addEventListener('click', function () {
+        setCueMessage(el.inputCueText.value);
+      });
+      el.btnClearCue.addEventListener('click', function () {
+        setCueMessage('');
+      });
+
+      el.chkOvertime.addEventListener('change', function () {
+        state.overtimeEnabled = el.chkOvertime.checked;
+        renderTick();
+        publishState();
+      });
+      el.chkChime.addEventListener('change', function () {
+        state.chimeEnabled = el.chkChime.checked;
+        publishState();
+      });
+      el.inputWarnYellow.addEventListener('change', function () {
+        state.warnYellowSec = Math.max(1, parseInt(el.inputWarnYellow.value, 10) || 5) * 60;
+        renderTick();
+        publishState();
+      });
+      el.inputWarnRed.addEventListener('change', function () {
+        state.warnRedSec = Math.max(1, parseInt(el.inputWarnRed.value, 10) || 1) * 60;
+        renderTick();
+        publishState();
+      });
+
+      // Keyboard shortcuts on Stage View
+      document.addEventListener('keydown', function (e) {
+        if (currentMode !== 'stage') return;
+        if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) return;
+        if (!el.pairModal.classList.contains('hidden')) {
+          if (e.key === 'Escape') closePairModal();
+          return;
+        }
+        if (e.code === 'Space') {
+          e.preventDefault();
+          toggleStartPause();
+        } else if (e.key === 'r' || e.key === 'R') {
+          resetTimer(false);
+        } else if (e.key === 'f' || e.key === 'F') {
+          el.btnStageFullscreen.click();
+        }
+      });
+
+      // =========================================================
+      // INIT
+      // =========================================================
+      initBroadcastChannel();
+      syncFormInputsFromState();
+      renderSessionList();
+      updateSyncBadges();
+      setMode(currentMode);
+      resetIdleTimer();
+
+      if (renderInterval) clearInterval(renderInterval);
+      renderInterval = setInterval(renderTick, 200);
+      startPolling();
+    })();
+  </script>
+</body>
+</html>
