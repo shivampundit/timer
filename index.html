@@ -217,6 +217,9 @@
 
       let lastProcessedMsgId = null;
       let syncOnline = true;
+      let failCount = 0;
+      let streamAbort = null;
+      let reconnectTimer = null;
       let pollTimer = null;
       let tickTimer = null;
       let wakeLock = null;
@@ -341,22 +344,31 @@
         render();
         if (bc) { try { bc.postMessage(payload); } catch (e) {} }
 
-        try {
-          const res = await fetch(NTFY_BASE, {
-            method: 'POST',
-            body: JSON.stringify(payload)
-          });
-          syncOnline = res.ok;
-          if (res.ok) {
-            const data = await res.json().catch(function () { return null; });
-            if (data && data.id) lastProcessedMsgId = data.id;
-            if (labelToast) showToast(labelToast + ' ✓');
-          } else {
-            showToast('Sync error — check internet');
-          }
-        } catch (e) {
+        // Auto-retry up to 3 times on network hiccups so no tap is lost
+        let delivered = false;
+        for (let attempt = 0; attempt < 3; attempt++) {
+          try {
+            const res = await fetch(NTFY_BASE, {
+              method: 'POST',
+              body: JSON.stringify(payload)
+            });
+            if (res.ok) {
+              delivered = true;
+              failCount = 0;
+              syncOnline = true;
+              const data = await res.json().catch(function () { return null; });
+              if (data && data.id) lastProcessedMsgId = data.id;
+              break;
+            }
+          } catch (e) {}
+          await new Promise(function (r) { setTimeout(r, 600 * (attempt + 1)); });
+        }
+
+        if (delivered) {
+          if (labelToast) showToast(labelToast + ' ✓');
+        } else {
           syncOnline = false;
-          showToast('Offline — check internet');
+          showToast('Retrying — check internet');
         }
         updateSyncUI();
       }
@@ -371,7 +383,6 @@
         if (isNaN(rem)) rem = state.durationSec;
 
         if (payload.status === 'running') {
-          // Adjust for server message age (safe, based on server time)
           const adjusted = Math.max(0, rem - Math.max(0, ageSec));
           if (adjusted <= 0) {
             state.status = 'done';
@@ -394,43 +405,107 @@
         render();
       }
 
-      async function pollServer() {
+      function handleNtfyLine(line) {
+        if (!line || !line.trim()) return;
         try {
-          const res = await fetch(NTFY_BASE + '/json?poll=1&since=latest', { cache: 'no-store' });
-          if (!res.ok) {
-            syncOnline = false;
+          const env = JSON.parse(line);
+          if (env && (env.event === 'open' || env.event === 'keepalive')) {
+            failCount = 0;
+            syncOnline = true;
             updateSyncUI();
             return;
           }
-          syncOnline = true;
-          const text = await res.text();
-          if (text && text.trim()) {
-            const lines = text.trim().split('\n');
-            for (let i = lines.length - 1; i >= 0; i--) {
-              try {
-                const env = JSON.parse(lines[i]);
-                if (env && env.event === 'message' && env.message) {
-                  if (env.id !== lastProcessedMsgId) {
-                    lastProcessedMsgId = env.id;
-                    const payload = JSON.parse(env.message);
-                    if (payload && payload.cmdId !== state.cmdId) {
-                      const serverNowSec = Math.floor(Date.now() / 1000);
-                      // Only apply age offset if reasonable (< 12 hours), avoids any weird clock diff
-                      const rawAge = env.time ? (serverNowSec - env.time) : 0;
-                      const safeAge = (rawAge >= 0 && rawAge < 43200) ? rawAge : 0;
-                      applyRemoteCommand(payload, safeAge);
-                    }
-                  }
-                  break;
-                }
-              } catch (e) {}
+          if (env && env.event === 'message' && env.message) {
+            failCount = 0;
+            syncOnline = true;
+            updateSyncUI();
+            if (env.id !== lastProcessedMsgId) {
+              lastProcessedMsgId = env.id;
+              const payload = JSON.parse(env.message);
+              if (payload && payload.cmdId !== state.cmdId) {
+                const serverNowSec = Math.floor(Date.now() / 1000);
+                const rawAge = env.time ? (serverNowSec - env.time) : 0;
+                const safeAge = (rawAge >= 0 && rawAge < 43200) ? rawAge : 0;
+                applyRemoteCommand(payload, safeAge);
+              }
             }
           }
-        } catch (e) {
-          syncOnline = false;
-        }
-        updateSyncUI();
+        } catch (e) {}
       }
+
+      function scheduleReconnect() {
+        clearTimeout(reconnectTimer);
+        const delay = Math.min(5000, 1000 + failCount * 800);
+        reconnectTimer = setTimeout(connectLiveStream, delay);
+      }
+
+      // Single persistent HTTPS stream (zero rate-limiting, instant ~100ms updates, auto-reconnect)
+      async function connectLiveStream() {
+        if (streamAbort) {
+          try { streamAbort.abort(); } catch (e) {}
+        }
+        clearTimeout(reconnectTimer);
+        const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+        streamAbort = controller;
+
+        try {
+          const sinceParam = lastProcessedMsgId ? ('since=' + encodeURIComponent(lastProcessedMsgId)) : 'since=latest';
+          const res = await fetch(NTFY_BASE + '/json?' + sinceParam, {
+            cache: 'no-store',
+            signal: controller ? controller.signal : undefined
+          });
+          if (!res.ok) throw new Error('HTTP ' + res.status);
+
+          failCount = 0;
+          syncOnline = true;
+          updateSyncUI();
+
+          if (res.body && res.body.getReader) {
+            const reader = res.body.getReader();
+            const decoder = new TextDecoder();
+            let buffer = '';
+            while (true) {
+              const chunk = await reader.read();
+              if (chunk.done) break;
+              buffer += decoder.decode(chunk.value, { stream: true });
+              const lines = buffer.split('\n');
+              buffer = lines.pop();
+              for (let i = 0; i < lines.length; i++) {
+                handleNtfyLine(lines[i]);
+              }
+            }
+            if (buffer.trim()) handleNtfyLine(buffer);
+          } else {
+            const text = await res.text();
+            text.split('\n').forEach(handleNtfyLine);
+          }
+          // Stream closed cleanly (normal proxy timeout) — immediately reconnect seamlessly
+          if (streamAbort === controller) {
+            scheduleReconnect();
+          }
+        } catch (err) {
+          if (err && err.name === 'AbortError') return;
+          failCount++;
+          if (failCount >= 3) {
+            syncOnline = false;
+            updateSyncUI();
+          }
+          if (streamAbort === controller) {
+            scheduleReconnect();
+          }
+        }
+      }
+
+      // Auto-recover instantly when phone wakes up or Wi-Fi returns
+      window.addEventListener('online', function () {
+        failCount = 0;
+        connectLiveStream();
+      });
+      document.addEventListener('visibilitychange', function () {
+        if (document.visibilityState === 'visible') {
+          connectLiveStream();
+        }
+      });
 
       function updateSyncUI() {
         if (syncOnline) {
@@ -615,9 +690,7 @@
       bumpIdle();
       if (tickTimer) clearInterval(tickTimer);
       tickTimer = setInterval(render, 200);
-      if (pollTimer) clearInterval(pollTimer);
-      pollServer();
-      pollTimer = setInterval(pollServer, 1000);
+      connectLiveStream();
     })();
   </script>
 </body>
